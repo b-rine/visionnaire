@@ -5,28 +5,21 @@
 #    pip-compile --constraint=requirements.txt --output-file=requirements-dev.txt --strip-extras requirements-dev.in
 #
 anyio==4.16.0
-    # via
-    #   -c requirements.txt
-    #   httpx2
-h11==0.16.0
-    # via
-    #   -c requirements.txt
-    #   httpcore2
-httpcore2==2.16.2
     # via httpx2
-httpx2==2.16.2
+h11==0.16.0
+    # via httpcore2
+httpcore2==2.18.0
+    # via httpx2
+httpx2==2.18.0
     # via -r requirements-dev.in
 idna==3.18
     # via
-    #   -c requirements.txt
     #   anyio
     #   httpx2
 iniconfig==2.3.0
     # via pytest
 packaging==26.2
-    # via
-    #   -c requirements.txt
-    #   pytest
+    # via pytest
 pluggy==1.6.0
     # via pytest
 pygments==2.20.0
@@ -38,6 +31,4 @@ truststore==0.10.4
     #   httpcore2
     #   httpx2
 typing-extensions==4.16.0
-    # via
-    #   -c requirements.txt
-    #   anyio
+    # via anyio
