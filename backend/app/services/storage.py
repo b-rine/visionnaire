@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from app.logging_utils import log_call
 from app.services import in_thread
@@ -17,7 +18,10 @@ def _local_path(photo_id: str) -> Path:
 @in_thread
 def _local_upload(photo_id: str, data: bytes, content_type: str) -> None:
     LOCAL_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
-    _local_path(photo_id).write_bytes(data)
+    with NamedTemporaryFile(dir=LOCAL_PHOTOS_DIR, delete_on_close=False) as temp:
+        temp.write(data)
+        temp.close()
+        Path(temp.name).replace(_local_path(photo_id))
 
 
 @log_call("local.photo_exists", context_keys=("photo_id",))

@@ -1,4 +1,5 @@
 import asyncio
+import io
 import threading
 from unittest.mock import MagicMock, patch
 
@@ -48,3 +49,25 @@ def test_local_stat_failure_propagates():
         pytest.raises(PermissionError),
     ):
         asyncio.run(storage._local_exists("x"))
+
+
+def test_failed_local_upload_leaves_no_partial_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "LOCAL_PHOTOS_DIR", tmp_path)
+    original_open = io.open
+
+    def open_failing_file(*args, **kwargs):
+        file = original_open(*args, **kwargs)
+        write = file.write
+
+        def partial_write(data):
+            write(data[:2])
+            raise OSError("disk full")
+
+        file.write = partial_write
+        return file
+
+    with patch("io.open", open_failing_file), pytest.raises(OSError, match="disk full"):
+        asyncio.run(storage._local_upload("x", b"photo", "image/jpeg"))
+    assert not list(tmp_path.iterdir())
+    asyncio.run(storage._local_upload("x", b"photo", "image/jpeg"))
+    assert (tmp_path / "x").read_bytes() == b"photo"
