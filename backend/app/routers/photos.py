@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import uuid
 from datetime import datetime, timezone
@@ -36,6 +37,9 @@ SCORE_CEILING = (
 
 router = APIRouter()
 
+# Keeps the blob, the index and the storage total consistent. One worker process only.
+_store_lock = asyncio.Lock()
+
 
 class SearchRequest(BaseModel):
     query: str
@@ -60,6 +64,33 @@ def _effective_caption(payload: dict) -> str:
     return payload.get("caption_override") or payload.get("caption", "")
 
 
+async def _check_upload(photo_id: str, file_size: int) -> tuple[bool, dict | None]:
+    """Whether the blob is stored, and its record. Rejects a new photo over the limit."""
+    stored = await photo_exists(photo_id)
+    if stored:
+        # The record can be missing, e.g. when environments share a storage backend
+        # but not a Qdrant collection. The photo then gets indexed again.
+        existing = await get_photo_record(photo_id)
+        if existing:
+            return True, existing
+
+    if await get_total_storage_bytes() + file_size > STORAGE_LIMIT_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Storage limit reached (1 GB). Delete some photos first.",
+        )
+    return stored, None
+
+
+def _require_photo_id(photo_id: str) -> None:
+    try:
+        if str(uuid.UUID(photo_id)) == photo_id:
+            return
+    except ValueError:
+        pass
+    raise HTTPException(status_code=404, detail="Photo not found")
+
+
 @router.post("/photos/upload")
 @limiter.limit("10/minute")
 async def upload_photo_endpoint(
@@ -73,40 +104,26 @@ async def upload_photo_endpoint(
     image_bytes = await file.read()
     photo_id = _photo_id(image_bytes)
 
-    already_stored = await photo_exists(photo_id)
-    if already_stored:
-        existing = await get_photo_record(photo_id)
-        if existing:
-            return {
-                "id": photo_id,
-                "filename": file.filename,
-                "caption": _effective_caption(existing),
-            }
-        # Storage has the object but Qdrant has no matching point (e.g. a
-        # storage backend shared across environments with independent
-        # Qdrant collections) — fall through and index it instead of
-        # silently returning a blank caption.
-
-    file_size = len(image_bytes)
-    used = await get_total_storage_bytes()
-    if used + file_size > STORAGE_LIMIT_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="Storage limit reached (1 GB). Delete some photos first.",
-        )
-
-    if not already_stored:
-        await upload_photo(photo_id, image_bytes, file.content_type or "image/jpeg")
-    embedding = await encode_image(image_bytes)
-    caption = await caption_image(image_bytes)
-    await upsert_photo(
-        photo_id=photo_id,
-        embedding=embedding,
-        filename=file.filename or "",
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
-        file_size=file_size,
-        caption=caption,
-    )
+    _, existing = await _check_upload(photo_id, len(image_bytes))
+    if existing is None:
+        embedding = await encode_image(image_bytes)
+        caption = await caption_image(image_bytes)
+        async with _store_lock:
+            # Another request may have changed the answer during inference.
+            stored, existing = await _check_upload(photo_id, len(image_bytes))
+            if existing is None:
+                if not stored:
+                    await upload_photo(photo_id, image_bytes, file.content_type)
+                await upsert_photo(
+                    photo_id=photo_id,
+                    embedding=embedding,
+                    filename=file.filename or "",
+                    uploaded_at=datetime.now(timezone.utc).isoformat(),
+                    file_size=len(image_bytes),
+                    caption=caption,
+                )
+    if existing is not None:
+        caption = _effective_caption(existing)
 
     return {"id": photo_id, "filename": file.filename, "caption": caption}
 
@@ -156,6 +173,7 @@ async def edit_caption(
     body: CaptionEditRequest,
     _: None = Depends(require_api_key),
 ):
+    _require_photo_id(photo_id)
     existing = await get_photo_record(photo_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Photo not found")
@@ -172,6 +190,7 @@ async def storage_stats():
 
 @router.get("/photos/{photo_id}")
 async def get_photo(photo_id: str):
+    _require_photo_id(photo_id)
     if not await photo_exists(photo_id):
         raise HTTPException(status_code=404, detail="Photo not found")
     return await get_photo_response(photo_id)
@@ -184,8 +203,13 @@ async def delete_photo_endpoint(
     photo_id: str,
     _: None = Depends(require_api_key),
 ):
-    if not await photo_exists(photo_id):
-        raise HTTPException(status_code=404, detail="Photo not found")
-    await delete_photo_from_storage(photo_id)
-    await delete_photo(photo_id)
+    _require_photo_id(photo_id)
+    async with _store_lock:
+        if (
+            not await photo_exists(photo_id)
+            and await get_photo_record(photo_id) is None
+        ):
+            raise HTTPException(status_code=404, detail="Photo not found")
+        await delete_photo_from_storage(photo_id)
+        await delete_photo(photo_id)
     return {"deleted": photo_id}
