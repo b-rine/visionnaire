@@ -243,4 +243,42 @@ describe("Gallery page", () => {
     await userEvent.click(screen.getAllByAltText("sunset.jpg")[0]);
     expect(screen.getByText("Sunset at the beach house")).toBeInTheDocument();
   });
+
+  it("removes a missing image on delete 404", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        photos: [{ id: "photo-1", filename: "sunset.jpg" }],
+        next_offset: null,
+      },
+    });
+    mockDelete.mockRejectedValueOnce({ response: { status: 404 } });
+    render(<Gallery />);
+
+    fireEvent.error(await screen.findByAltText("sunset.jpg"));
+    expect(screen.getByText(/image unavailable/i)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: /delete sunset/i }),
+    );
+    await userEvent.click(screen.getByText("Confirm?"));
+
+    expect(mockDelete).toHaveBeenCalledWith("/api/photos/photo-1");
+    expect(await screen.findByText(/no photos indexed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/delete failed/i)).not.toBeInTheDocument();
+  });
+
+  it("shows retry advice for a throttled caption edit", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        photos: [{ id: "photo-1", filename: "sunset.jpg" }],
+        next_offset: null,
+      },
+    });
+    mockPatch.mockRejectedValueOnce({ response: { status: 429 } });
+    render(<Gallery />);
+
+    await userEvent.click(await screen.findByAltText("sunset.jpg"));
+    await userEvent.click(screen.getByTitle("Edit caption"));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/in one minute/i)).toBeInTheDocument();
+  });
 });

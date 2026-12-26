@@ -170,7 +170,18 @@ h1 {
   transition: opacity 0.15s;
 }
 
-.photo-tile:hover .delete-btn {
+.missing-photo {
+  display: grid;
+  place-items: center;
+  height: 150px;
+  background: #eee;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.photo-tile:hover .delete-btn,
+.delete-btn:focus-visible,
+.missing-photo ~ .delete-btn {
   opacity: 1;
 }
 
@@ -283,6 +294,10 @@ section {
   max-height: 80vh;
   border-radius: 8px;
   display: block;
+}
+
+.lightbox-content [role="alert"] {
+  color: white;
 }
 
 .lightbox-content .delete-btn {

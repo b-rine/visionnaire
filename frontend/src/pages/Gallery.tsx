@@ -2,6 +2,7 @@ import axios from "axios";
 import { useEffect, useState } from "react";
 import PhotoLightbox from "../components/PhotoLightbox";
 import { isReadOnlyDeployment } from "../deployment";
+import { apiErrorMessage, deletePhoto } from "../photoApi";
 
 interface Photo {
   id: string;
@@ -53,13 +54,14 @@ export default function Gallery() {
       return;
     }
     setPendingDelete(null);
+    setError(null);
     setDeletingId(id);
     try {
-      await axios.delete(`/api/photos/${id}`);
+      await deletePhoto(id);
       setPhotos((prev) => prev.filter((p) => p.id !== id));
       setExpandedId((prev) => (prev === id ? null : prev));
-    } catch {
-      setError("Delete failed.");
+    } catch (error) {
+      setError(apiErrorMessage(error, "Delete failed."));
     } finally {
       setDeletingId(null);
     }
@@ -79,32 +81,41 @@ export default function Gallery() {
 
       {photos.length > 0 && (
         <div className="photo-grid">
-          {photos
-            .filter((p) => !failedIds.has(p.id))
-            .map((p) => (
-              <div key={p.id} className="photo-tile">
+          {photos.map((p) => (
+            <div key={p.id} className="photo-tile">
+              {failedIds.has(p.id) ? (
+                <div className="missing-photo">
+                  Image unavailable ({p.filename})
+                </div>
+              ) : (
                 <img
                   src={`/api/photos/${p.id}`}
                   alt={p.filename}
                   onError={() => handleImageError(p.id)}
                   onClick={() => setExpandedId(p.id)}
                 />
-                {!readOnly && (
-                  <button
-                    className="delete-btn"
-                    onClick={() => handleDelete(p.id)}
-                    disabled={deletingId === p.id}
-                    title="Delete photo"
-                  >
-                    {deletingId === p.id
-                      ? "..."
-                      : pendingDelete === p.id
-                        ? "Confirm?"
-                        : "Del"}
-                  </button>
-                )}
-              </div>
-            ))}
+              )}
+              {!readOnly && (
+                <button
+                  className="delete-btn"
+                  onClick={() => handleDelete(p.id)}
+                  disabled={deletingId === p.id}
+                  title="Delete photo"
+                  aria-label={
+                    pendingDelete === p.id
+                      ? `Confirm deletion of ${p.filename}`
+                      : `Delete ${p.filename}`
+                  }
+                >
+                  {deletingId === p.id
+                    ? "..."
+                    : pendingDelete === p.id
+                      ? "Confirm?"
+                      : "Del"}
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
@@ -122,7 +133,7 @@ export default function Gallery() {
         </button>
       )}
 
-      {error && <p style={{ color: "red" }}>{error}</p>}
+      {error && !expandedId && <p style={{ color: "red" }}>{error}</p>}
 
       {expandedId && photos.some((p) => p.id === expandedId) && (
         <PhotoLightbox
@@ -132,6 +143,7 @@ export default function Gallery() {
           pendingDelete={pendingDelete === expandedId}
           deleting={deletingId === expandedId}
           readOnly={readOnly}
+          deleteError={error}
           onDelete={() => handleDelete(expandedId)}
           onClose={() => setExpandedId(null)}
           onCaptionUpdated={(caption) =>

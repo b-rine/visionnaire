@@ -1,7 +1,9 @@
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from app.logging_utils import log_call
+from app.services import in_thread
 from fastapi.responses import FileResponse, RedirectResponse
 
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local")
@@ -13,21 +15,29 @@ def _local_path(photo_id: str) -> Path:
 
 
 @log_call("local.upload_photo", context_keys=("photo_id",))
-async def _local_upload(photo_id: str, data: bytes, content_type: str) -> None:
+@in_thread
+def _local_upload(photo_id: str, data: bytes, content_type: str) -> None:
     LOCAL_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
-    _local_path(photo_id).write_bytes(data)
+    with NamedTemporaryFile(dir=LOCAL_PHOTOS_DIR, delete_on_close=False) as temp:
+        temp.write(data)
+        temp.close()
+        Path(temp.name).replace(_local_path(photo_id))
 
 
 @log_call("local.photo_exists", context_keys=("photo_id",))
-async def _local_exists(photo_id: str) -> bool:
-    return _local_path(photo_id).exists()
+@in_thread
+def _local_exists(photo_id: str) -> bool:
+    try:
+        _local_path(photo_id).stat()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 @log_call("local.delete_photo", context_keys=("photo_id",))
-async def _local_delete(photo_id: str) -> None:
-    path = _local_path(photo_id)
-    if path.exists():
-        path.unlink()
+@in_thread
+def _local_delete(photo_id: str) -> None:
+    _local_path(photo_id).unlink(missing_ok=True)
 
 
 async def upload_photo(photo_id: str, data: bytes, content_type: str) -> None:

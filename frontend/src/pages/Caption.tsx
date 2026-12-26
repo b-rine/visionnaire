@@ -1,6 +1,7 @@
 import axios from "axios";
 import { useEffect, useState } from "react";
 import { isReadOnlyDeployment } from "../deployment";
+import { apiErrorMessage } from "../photoApi";
 
 interface StorageStats {
   used_bytes: number;
@@ -50,8 +51,13 @@ export default function Caption() {
       setCaption(data.caption);
       setIndexMsg(`Indexed: ${data.filename}`);
       loadStorage();
-    } catch {
-      setError("Failed to generate caption. Is the backend running?");
+    } catch (error) {
+      setError(
+        apiErrorMessage(
+          error,
+          "Failed to generate caption. Is the backend running?",
+        ),
+      );
     } finally {
       setLoading(false);
     }

@@ -7,7 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 
-RUN useradd --create-home --shell /usr/sbin/nologin appuser
+RUN useradd --create-home --shell /usr/sbin/nologin appuser \
+    && install -d -o appuser -g appuser /data/photos
 USER appuser
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 --start-period=15s \

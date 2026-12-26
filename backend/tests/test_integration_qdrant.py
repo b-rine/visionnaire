@@ -30,6 +30,7 @@ def isolated_collection(monkeypatch):
 def test_init_collection_is_idempotent():
     asyncio.run(vs.init_collection())
     asyncio.run(vs.init_collection())  # second call must not raise
+    assert asyncio.run(vs.qdrant_ready())
 
 
 def test_upsert_and_get_photo_round_trip():

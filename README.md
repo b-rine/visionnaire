@@ -14,12 +14,18 @@ Photo app for image captioning and semantic search, built on CoCa served by Trit
 - **Caption editing.** Edit a caption inline. The edit is stored in `caption_override`,
   preserving the original CoCa caption for future fine-tuning.
 - **Deduplication.** A SHA-256 hash determines each photo's UUID. Re-uploading an indexed
-  photo returns its existing record.
+  photo restores a missing file and preserves any caption edit. If a thumbnail fails to
+  load, Gallery and Search keep the delete action available so you can retry cleanup.
 - **Pluggable storage.** Store photos on local disk by default or in Cloudflare R2.
 - **API key authentication and rate limiting.** Writes require a shared key. Reads are public
   for personal or local use, and search is public and rate-limited. See [Security](#security).
-- **Health checks.** Use `/api/health/live` for liveness and `/api/health/ready` for Qdrant
-  and Triton readiness. The deployment script checks readiness after a deploy.
+- **Health checks.** Use `/api/health/live` for liveness and `/api/health/ready` to check
+  Triton and the 768-dimensional `photos` collection in Qdrant. An incompatible vector
+  size stops startup and leaves the collection intact. Migrate or rebuild it before restarting.
+  Once Qdrant is healthy, deployment stops before replacing application containers if
+  the collection is incompatible or the check fails. A missing collection is allowed.
+  Deployment attempts rollback if application startup, the public homepage check, or
+  readiness verification fails.
 
 ### Architecture
 
@@ -177,13 +183,20 @@ Compose sets the local photo directory to its mounted volume and points the back
 Qdrant service. Set `LOCAL_PHOTOS_DIR` or `LOG_LEVEL` in the process environment when running
 the backend directly.
 
+For an existing root-owned local volume, run `docker compose exec -u root backend chown appuser:appuser /data/photos` once.
+
 ### Security
 
 - Upload, caption edit, and delete require the shared key in the `X-API-Key` header.
   Gallery listing, single-photo fetch, storage stats, search, and health endpoints are public.
-- SlowAPI applies limits per API key header when present and per client IP otherwise.
-  Upload allows 10 requests per minute, caption edit and delete each allow 30, and search
-  allows 20. Gallery listing, single-photo fetch, storage stats, and health are unthrottled.
+- Search allows 20 requests per minute per client IP, regardless of the key header.
+  Failed authentication shares a separate budget of 10 attempts per minute per IP across
+  all write routes. After that, writes from that IP return 429 for up to a minute, even with
+  the right key. An IPv6 client is limited by its /64 network. The verified key allows 10 uploads,
+  30 caption edits, and 30 deletes per minute. Other public endpoints are unthrottled.
+- The backend uses the peer IP by default. Set `CLIENT_IP_HEADER` only behind a trusted
+  proxy that overwrites the header. Production Compose uses `cf-connecting-ip` behind
+  Cloudflare Tunnel. A missing or invalid address falls back to the peer IP.
 - The backend, frontend, and Triton containers run as non-root users.
 - In the production Compose stack, Qdrant is on the Compose network and has no published host port.
 
