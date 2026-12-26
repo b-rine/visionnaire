@@ -1,5 +1,5 @@
 import os
-from ipaddress import ip_address, ip_network
+from ipaddress import IPv4Address, ip_address, ip_network
 
 from fastapi import Header, HTTPException, Request
 from limits import RateLimitItemPerMinute
@@ -13,7 +13,7 @@ FAILED_AUTH_LIMIT = RateLimitItemPerMinute(10)
 
 def _bucket(address: str) -> str:
     ip = ip_address(address)
-    if ip.version == 4:
+    if isinstance(ip, IPv4Address):
         return str(ip)
     # One IPv6 client usually controls a whole /64.
     return str(ip.ipv4_mapped or ip_network((ip, 64), strict=False))
