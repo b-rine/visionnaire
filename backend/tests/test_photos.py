@@ -321,7 +321,9 @@ def test_get_photo_redirects(client):
         new_callable=AsyncMock,
         return_value=True,
     ):
-        response = client.get("/api/photos/00000000-0000-4000-8000-000000000001", follow_redirects=False)
+        response = client.get(
+            "/api/photos/00000000-0000-4000-8000-000000000001", follow_redirects=False
+        )
     assert response.status_code == 302
     assert response.headers["location"] == "https://r2.example.com/photo"
 
@@ -367,16 +369,24 @@ def test_edit_caption_success(client):
         ) as mock_update,
     ):
         response = client.patch(
-            "/api/photos/00000000-0000-4000-8000-000000000001", json={"caption": "Alex's birthday"}
+            "/api/photos/00000000-0000-4000-8000-000000000001",
+            json={"caption": "Alex's birthday"},
         )
 
     assert response.status_code == 200
-    assert response.json() == {"id": "00000000-0000-4000-8000-000000000001", "caption": "Alex's birthday"}
-    mock_update.assert_called_once_with("00000000-0000-4000-8000-000000000001", "Alex's birthday")
+    assert response.json() == {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "caption": "Alex's birthday",
+    }
+    mock_update.assert_called_once_with(
+        "00000000-0000-4000-8000-000000000001", "Alex's birthday"
+    )
 
 
 def test_edit_caption_not_found(client):
-    response = client.patch("/api/photos/00000000-0000-4000-8000-000000000002", json={"caption": "anything"})
+    response = client.patch(
+        "/api/photos/00000000-0000-4000-8000-000000000002", json={"caption": "anything"}
+    )
     assert response.status_code == 404
 
 
@@ -394,10 +404,15 @@ def test_edit_caption_empty_string_reverts_to_auto_caption(client):
         new_callable=AsyncMock,
         return_value=existing,
     ):
-        response = client.patch("/api/photos/00000000-0000-4000-8000-000000000001", json={"caption": ""})
+        response = client.patch(
+            "/api/photos/00000000-0000-4000-8000-000000000001", json={"caption": ""}
+        )
 
     assert response.status_code == 200
-    assert response.json() == {"id": "00000000-0000-4000-8000-000000000001", "caption": "a cat on a mat"}
+    assert response.json() == {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "caption": "a cat on a mat",
+    }
 
 
 @pytest.mark.parametrize("operation", ["encode_image", "caption_image"])
@@ -417,7 +432,9 @@ def test_failed_inference_leaves_no_blob(client, operation):
 def test_retry_after_failed_index_reuses_blob(client):
     files = {"file": ("cat.jpg", _jpeg_bytes(), "image/jpeg")}
     with (
-        patch("app.routers.photos.photo_exists", side_effect=[False, False, True, True]),
+        patch(
+            "app.routers.photos.photo_exists", side_effect=[False, False, True, True]
+        ),
         patch("app.routers.photos.upload_photo") as upload,
         patch("app.routers.photos.delete_photo_from_storage") as delete,
         patch(
@@ -443,10 +460,13 @@ def test_delete_retries_after_index_failure(client):
     ):
         with pytest.raises(TimeoutError):
             client.delete("/api/photos/00000000-0000-4000-8000-000000000001")
-        delete_blob.assert_awaited_once_with(
-            "00000000-0000-4000-8000-000000000001"
+        delete_blob.assert_awaited_once_with("00000000-0000-4000-8000-000000000001")
+        assert (
+            client.delete(
+                "/api/photos/00000000-0000-4000-8000-000000000001"
+            ).status_code
+            == 200
         )
-        assert client.delete("/api/photos/00000000-0000-4000-8000-000000000001").status_code == 200
     assert delete.await_count == 2
 
 
@@ -538,3 +558,96 @@ def test_malformed_photo_id_is_not_found(client, photo_id):
     assert client.get(url).status_code == 404
     assert client.delete(url).status_code == 404
     assert client.patch(url, json={"caption": "cat"}).status_code == 404
+
+
+@pytest.mark.parametrize("used", [0, 1024**3])
+def test_restore_missing_blob_preserves_caption(client, used):
+    record = {"caption": "original", "caption_override": "edited"}
+    with (
+        patch("app.routers.photos.get_photo_record", return_value=record),
+        patch("app.routers.photos.get_total_storage_bytes", return_value=used),
+        patch("app.routers.photos.upload_photo") as upload,
+        patch("app.routers.photos.upsert_photo") as index,
+    ):
+        response = client.post(
+            "/api/photos/upload", files={"file": ("a.jpg", b"same", "image/jpeg")}
+        )
+    assert response.status_code == 200
+    assert response.json()["caption"] == "edited"
+    upload.assert_awaited_once_with(response.json()["id"], b"same", "image/jpeg")
+    index.assert_not_awaited()
+
+
+def test_duplicate_filling_last_space_during_capacity_check(client, store, monkeypatch):
+    monkeypatch.setattr("app.routers.photos.STORAGE_LIMIT_BYTES", 4)
+    first = True
+
+    async def used():
+        nonlocal first
+        if first:
+            first = False
+            for _ in range(20):
+                if store:
+                    break
+                await asyncio.sleep(0)
+        return sum(r["file_size"] for r in store.values())
+
+    monkeypatch.setattr("app.routers.photos.get_total_storage_bytes", used)
+    responses = _upload_together(client, [b"same", b"same"])
+    assert [r.status_code for r in responses] == [200, 200]
+    assert len(store) == 1
+
+
+@pytest.mark.parametrize("operation", ["upload", "edit", "delete"])
+def test_cancelled_write_keeps_store_locked(client, monkeypatch, operation):
+    from app.routers import photos
+    from fastapi import Request, UploadFile
+    from starlette.datastructures import Headers
+
+    async def run():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+        lock = asyncio.Lock()
+        monkeypatch.setattr(photos, "_store_lock", lock)
+
+        async def write(*args, **kwargs):
+            started.set()
+            await finish.wait()
+
+        async def lookup(photo_id):
+            assert lock.locked()
+            return {"caption": "old"}
+
+        request = Request({"type": "http", "path": "/photos", "headers": []})
+        if operation == "upload":
+            monkeypatch.setattr(photos, "upsert_photo", write)
+            file = UploadFile(
+                io.BytesIO(b"photo"), headers=Headers({"content-type": "image/jpeg"})
+            )
+            action = photos.upload_photo_endpoint(request, file)
+        else:
+            monkeypatch.setattr(photos, "get_photo_record", lookup)
+            photo_id = photos._photo_id(b"photo")
+            if operation == "edit":
+                monkeypatch.setattr(photos, "update_caption_override", write)
+                action = photos.edit_caption(
+                    request, photo_id, photos.CaptionEditRequest(caption="new")
+                )
+            else:
+                monkeypatch.setattr(photos, "delete_photo", write)
+                action = photos.delete_photo_endpoint(request, photo_id)
+
+        task = asyncio.create_task(action)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            for _ in range(2):
+                task.cancel()
+                await asyncio.sleep(0)
+                assert lock.locked()
+        finally:
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert not lock.locked()
+
+    asyncio.run(run())
