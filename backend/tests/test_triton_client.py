@@ -114,3 +114,12 @@ def test_client_omits_ssl_context_factory_when_ssl_disabled(monkeypatch):
     assert kwargs["ssl"] is False
     assert kwargs.get("ssl_context_factory") is None
     assert kwargs.get("ssl_options") is None
+
+
+def test_text_inference_has_shorter_timeouts():
+    with patch.object(tc.httpclient, "InferenceServerClient") as ctor:
+        asyncio.run(tc.encode_image(b"image"))
+        asyncio.run(tc.encode_text("cat"))
+    image, text = ctor.call_args_list
+    for timeout in ("connection_timeout", "network_timeout"):
+        assert 0 < text.kwargs[timeout] < image.kwargs[timeout]

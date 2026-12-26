@@ -1,11 +1,11 @@
 import os
 import re
 import ssl
-from asyncio import to_thread
 
 import numpy as np
 import tritonclient.http as httpclient
 from app.logging_utils import log_call
+from app.services import in_thread
 
 TRITON_HOST = os.getenv("TRITON_HOST", "localhost")
 TRITON_PORT = int(os.getenv("TRITON_PORT", "8000"))
@@ -56,15 +56,12 @@ def _cf_access_headers() -> dict[str, str] | None:
     }
 
 
-async def triton_ready() -> bool:
+@in_thread
+def triton_ready() -> bool:
     client = _client(connection_timeout=5.0, network_timeout=5.0)
     headers = _cf_access_headers()
-    server_ready, model_ready = await to_thread(
-        lambda: (
-            client.is_server_ready(headers=headers),
-            client.is_model_ready("coca", headers=headers),
-        )
-    )
+    server_ready = client.is_server_ready(headers=headers)
+    model_ready = client.is_model_ready("coca", headers=headers)
     return server_ready and model_ready
 
 
@@ -76,8 +73,10 @@ def _bytes_input(name: str, data: bytes) -> httpclient.InferInput:
 
 
 @log_call("triton.infer", context_keys=("mode",))
-async def _coca_infer(data: bytes, mode: str) -> tuple[np.ndarray, str]:
-    client = _client()
+@in_thread
+def _coca_infer(data: bytes, mode: str) -> tuple[np.ndarray, str]:
+    timeout = 10.0 if mode == "encode_text" else 60.0
+    client = _client(connection_timeout=timeout, network_timeout=timeout)
     inputs = [
         _bytes_input("input_data", data),
         _bytes_input("input_mode", mode.encode("utf-8")),

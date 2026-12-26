@@ -1,7 +1,7 @@
 import os
-from asyncio import to_thread
 
 from app.logging_utils import log_call
+from app.services import in_thread
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 from qdrant_client.models import (
@@ -24,8 +24,15 @@ COLLECTION = "photos"
 VECTOR_SIZE = 768
 
 
-async def qdrant_ready() -> bool:
-    return await to_thread(lambda: bool(_client().get_collections().collections))
+@in_thread
+def qdrant_ready() -> bool:
+    client = _client()
+    return client.collection_exists(COLLECTION) and _has_expected_size(client)
+
+
+def _has_expected_size(client: QdrantClient) -> bool:
+    vectors = client.get_collection(COLLECTION).config.params.vectors
+    return isinstance(vectors, VectorParams) and vectors.size == VECTOR_SIZE
 
 
 def _client() -> QdrantClient:
@@ -37,21 +44,14 @@ def _payload(record: Record | ScoredPoint) -> dict:
 
 
 @log_call("qdrant.init_collection")
-async def init_collection() -> None:
+@in_thread
+def init_collection() -> None:
     client = _client()
-    existing = {c.name for c in client.get_collections().collections}
-    if COLLECTION in existing:
-        info = client.get_collection(COLLECTION)
-        vectors = info.config.params.vectors
-        current_size = vectors.size if isinstance(vectors, VectorParams) else None
-        if current_size != VECTOR_SIZE:
-            # Dimension changed (e.g. switched models) — recreate
-            client.delete_collection(COLLECTION)
-            client.create_collection(
-                collection_name=COLLECTION,
-                vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
-            )
-    else:
+    exists = client.collection_exists(COLLECTION)
+    if exists and not _has_expected_size(client):
+        client.delete_collection(COLLECTION)
+        exists = False
+    if not exists:
         client.create_collection(
             collection_name=COLLECTION,
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
@@ -74,7 +74,8 @@ def _ensure_text_indexes(client: QdrantClient) -> None:
 
 
 @log_call("qdrant.upsert_photo", context_keys=("photo_id",))
-async def upsert_photo(
+@in_thread
+def upsert_photo(
     photo_id: str,
     embedding: list[float],
     filename: str,
@@ -101,7 +102,8 @@ async def upsert_photo(
 
 
 @log_call("qdrant.get_photo", context_keys=("photo_id",))
-async def get_photo(photo_id: str) -> dict | None:
+@in_thread
+def get_photo(photo_id: str) -> dict | None:
     client = _client()
     records = client.retrieve(
         collection_name=COLLECTION, ids=[photo_id], with_payload=True
@@ -121,7 +123,8 @@ async def get_photo(photo_id: str) -> dict | None:
 
 
 @log_call("qdrant.update_caption_override", context_keys=("photo_id",))
-async def update_caption_override(photo_id: str, caption_override: str) -> None:
+@in_thread
+def update_caption_override(photo_id: str, caption_override: str) -> None:
     client = _client()
     client.set_payload(
         collection_name=COLLECTION,
@@ -131,7 +134,8 @@ async def update_caption_override(photo_id: str, caption_override: str) -> None:
 
 
 @log_call("qdrant.delete_photo", context_keys=("photo_id",))
-async def delete_photo(photo_id: str) -> None:
+@in_thread
+def delete_photo(photo_id: str) -> None:
     client = _client()
     client.delete(
         collection_name=COLLECTION,
@@ -140,7 +144,8 @@ async def delete_photo(photo_id: str) -> None:
 
 
 @log_call("qdrant.get_total_storage_bytes")
-async def get_total_storage_bytes() -> int:
+@in_thread
+def get_total_storage_bytes() -> int:
     client = _client()
     total, offset = 0, None
     while True:
@@ -159,7 +164,8 @@ async def get_total_storage_bytes() -> int:
 
 
 @log_call("qdrant.list_photos")
-async def list_photos(
+@in_thread
+def list_photos(
     limit: int = 50,
     offset: str | None = None,
 ) -> tuple[list[dict], str | None]:
@@ -188,7 +194,8 @@ async def list_photos(
 
 
 @log_call("qdrant.search_photos")
-async def search_photos(
+@in_thread
+def search_photos(
     query_embedding: list[float],
     top_k: int = 10,
 ) -> list[ScoredPoint]:
@@ -203,7 +210,8 @@ async def search_photos(
 
 
 @log_call("qdrant.search_photos_keyword", context_keys=("query",))
-async def search_photos_keyword(query: str, top_k: int = 10) -> list[Record]:
+@in_thread
+def search_photos_keyword(query: str, top_k: int = 10) -> list[Record]:
     client = _client()
     records, _ = client.scroll(
         collection_name=COLLECTION,
