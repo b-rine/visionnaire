@@ -18,8 +18,9 @@ Photo app for image captioning and semantic search, built on CoCa served by Trit
 - **Pluggable storage.** Store photos on local disk by default or in Cloudflare R2.
 - **API key authentication and rate limiting.** Writes require a shared key. Reads are public
   for personal or local use, and search is public and rate-limited. See [Security](#security).
-- **Health checks.** Use `/api/health/live` for liveness and `/api/health/ready` for Qdrant
-  and Triton readiness. The deployment script checks readiness after a deploy.
+- **Health checks.** Use `/api/health/live` for liveness and `/api/health/ready` to check
+  Triton and the 768-dimensional `photos` collection in Qdrant. The deployment script checks
+  readiness after a deploy.
 
 ### Architecture
 
@@ -181,9 +182,14 @@ the backend directly.
 
 - Upload, caption edit, and delete require the shared key in the `X-API-Key` header.
   Gallery listing, single-photo fetch, storage stats, search, and health endpoints are public.
-- SlowAPI applies limits per API key header when present and per client IP otherwise.
-  Upload allows 10 requests per minute, caption edit and delete each allow 30, and search
-  allows 20. Gallery listing, single-photo fetch, storage stats, and health are unthrottled.
+- Search allows 20 requests per minute per client IP, regardless of the key header.
+  Failed authentication shares a separate budget of 10 attempts per minute per IP across
+  all write routes. After that, writes from that IP return 429 for up to a minute, even with
+  the right key. An IPv6 client is limited by its /64 network. The verified key allows 10 uploads,
+  30 caption edits, and 30 deletes per minute. Other public endpoints are unthrottled.
+- The backend uses the peer IP by default. Set `CLIENT_IP_HEADER` only behind a trusted
+  proxy that overwrites the header. Production Compose uses `cf-connecting-ip` behind
+  Cloudflare Tunnel. A missing or invalid address falls back to the peer IP.
 - The backend, frontend, and Triton containers run as non-root users.
 - In the production Compose stack, Qdrant is on the Compose network and has no published host port.
 

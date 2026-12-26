@@ -139,7 +139,7 @@ A Cloudflare Access service token ensures only your Oracle backend can reach it.
 2. Name: `Triton internal`. Application domain: `triton-internal.yourdomain.com`. Click **Next**.
 3. Add a policy:
    - Name: `Service token only`
-   - Action: Allow
+   - Action: Service Auth
    - Include rule: Selector = **Service Token**, Value = `visionnaire-oracle-backend`
 4. Save. The hostname now rejects any request missing the correct headers. The backend sends
    them on every Triton call (`backend/app/services/triton_client.py`).
@@ -187,7 +187,8 @@ All four services (`qdrant`, `backend`, `frontend`, `cloudflared`) should show `
 ## Step 7 — Smoke test
 
 - Load `https://photos.yourdomain.com` in a browser — gallery and search should work without a key.
-- Try uploading/deleting/editing without a key — should get 401.
+- Try uploading/deleting/editing without a key — expect 401 for the first 10 failures per IP
+  per minute across all three routes, then 429 for up to a minute, even with the right key.
 - Upload/delete/edit with the real `API_KEY` — should succeed; caption confirms the round-trip
   through both tunnels to home Triton and back.
 - Hit search repeatedly (>20 requests/min) — should get 429 past the rate limit.
