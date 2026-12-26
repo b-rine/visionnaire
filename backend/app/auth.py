@@ -41,7 +41,7 @@ def _rate_limit_key(request: Request) -> str:
     return _client_ip(request)
 
 
-limiter = Limiter(key_func=_rate_limit_key)
+limiter = Limiter(key_func=_rate_limit_key, key_style="endpoint")
 
 
 async def require_api_key(
