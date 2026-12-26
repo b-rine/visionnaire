@@ -49,8 +49,11 @@ def init_collection() -> None:
     client = _client()
     exists = client.collection_exists(COLLECTION)
     if exists and not _has_expected_size(client):
-        client.delete_collection(COLLECTION)
-        exists = False
+        raise RuntimeError(
+            f"Incompatible Qdrant collection '{COLLECTION}': expected a single "
+            f"{VECTOR_SIZE}-dimensional vector. Migrate or rebuild the collection "
+            "before restarting."
+        )
     if not exists:
         client.create_collection(
             collection_name=COLLECTION,

@@ -33,7 +33,7 @@ verify_public_health() {
     --retry 18 \
     --retry-delay 5 \
     --retry-all-errors \
-    "${PUBLIC_URL%/}/" >/dev/null
+    "${PUBLIC_URL%/}/" >/dev/null || return 1
 
   curl --fail --silent --show-error \
     --retry 18 \
@@ -58,6 +58,14 @@ prepare_qdrant() {
   )
   local image
   local logs
+  local container_id
+
+  container_id="$(docker compose -f "${compose_file}" ps -q qdrant)"
+  if [[ -n "${container_id}" &&
+        "$(docker inspect --format '{{.Config.Image}}' "${container_id}")" == "${target_image}" &&
+        "$(docker inspect --format '{{.State.Health.Status}}' "${container_id}")" == healthy ]]; then
+    return 0
+  fi
 
   if start_qdrant "${target_image}"; then
     return 0
@@ -179,7 +187,7 @@ rollback() {
     return 1
   fi
 
-  IMAGE_TAG=rollback docker compose -f "${compose_file}" up -d --remove-orphans
+  IMAGE_TAG=rollback docker compose -f "${compose_file}" up -d --remove-orphans || return 1
   if ! verify_public_health; then
     echo "The restored deployment also failed health verification." >&2
     return 1
@@ -192,9 +200,32 @@ tag_current_for_rollback frontend "${frontend_image}"
 export IMAGE_TAG
 docker compose -f "${compose_file}" pull backend frontend
 prepare_qdrant
-docker compose -f "${compose_file}" up -d --remove-orphans
 
-if ! verify_public_health; then
+if ! schema=$(docker compose -f "${compose_file}" run --rm --no-deps -T backend python -c '
+import json
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+try:
+    with urlopen("http://qdrant:6333/collections/photos", timeout=5) as response:
+        vectors = json.load(response)["result"]["config"]["params"]["vectors"]
+except HTTPError as error:
+    if error.code != 404:
+        raise
+    print("compatible")
+else:
+    valid = isinstance(vectors, dict) and vectors.get("size") == 768
+    print("compatible" if valid else "incompatible")
+') || [[ "${schema}" != compatible && "${schema}" != incompatible ]]; then
+  echo "Could not check the Qdrant photos collection. Deployment aborted." >&2
+  exit 1
+elif [[ "${schema}" == incompatible ]]; then
+  echo "Incompatible Qdrant photos collection. Migrate to a single 768-dimensional vector before deploying." >&2
+  exit 1
+fi
+
+if ! docker compose -f "${compose_file}" up -d --remove-orphans ||
+  ! verify_public_health; then
   if ! rollback; then
     echo "Automatic rollback failed; manual recovery is required." >&2
   fi

@@ -14,13 +14,18 @@ Photo app for image captioning and semantic search, built on CoCa served by Trit
 - **Caption editing.** Edit a caption inline. The edit is stored in `caption_override`,
   preserving the original CoCa caption for future fine-tuning.
 - **Deduplication.** A SHA-256 hash determines each photo's UUID. Re-uploading an indexed
-  photo returns its existing record.
+  photo restores a missing file and preserves any caption edit. If a thumbnail fails to
+  load, Gallery and Search keep the delete action available so you can retry cleanup.
 - **Pluggable storage.** Store photos on local disk by default or in Cloudflare R2.
 - **API key authentication and rate limiting.** Writes require a shared key. Reads are public
   for personal or local use, and search is public and rate-limited. See [Security](#security).
 - **Health checks.** Use `/api/health/live` for liveness and `/api/health/ready` to check
-  Triton and the 768-dimensional `photos` collection in Qdrant. The deployment script checks
-  readiness after a deploy.
+  Triton and the 768-dimensional `photos` collection in Qdrant. An incompatible vector
+  size stops startup and leaves the collection intact. Migrate or rebuild it before restarting.
+  Once Qdrant is healthy, deployment stops before replacing application containers if
+  the collection is incompatible or the check fails. A missing collection is allowed.
+  Deployment attempts rollback if application startup, the public homepage check, or
+  readiness verification fails.
 
 ### Architecture
 
@@ -177,6 +182,8 @@ with `openssl rand -hex 24`.
 Compose sets the local photo directory to its mounted volume and points the backend at the
 Qdrant service. Set `LOCAL_PHOTOS_DIR` or `LOG_LEVEL` in the process environment when running
 the backend directly.
+
+For an existing root-owned local volume, run `docker compose exec -u root backend chown appuser:appuser /data/photos` once.
 
 ### Security
 
