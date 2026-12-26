@@ -291,4 +291,76 @@ describe("Search page", () => {
     await userEvent.click(screen.getAllByAltText("sunset.jpg")[0]);
     expect(screen.getByText("Sunset at the beach house")).toBeInTheDocument();
   });
+
+  it("keeps a missing result available for delete retries", async () => {
+    mockPost.mockResolvedValue({
+      data: [{ id: "photo-1", filename: "sunset.jpg" }],
+    });
+    mockDelete
+      .mockRejectedValueOnce({ response: { status: 429 } })
+      .mockRejectedValueOnce({ response: { status: 404 } });
+    render(<Search />);
+    await userEvent.type(screen.getByRole("textbox"), "sunset{Enter}");
+    fireEvent.error(await screen.findByAltText("sunset.jpg"));
+
+    await userEvent.click(screen.getByTitle("Delete photo"));
+    await userEvent.click(screen.getByText("Confirm?"));
+    expect(await screen.findByText(/in one minute/i)).toBeInTheDocument();
+    expect(screen.getByText(/image unavailable/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTitle("Delete photo"));
+    await userEvent.click(screen.getByText("Confirm?"));
+    expect(await screen.findByText(/no results/i)).toBeInTheDocument();
+    expect(screen.queryByText(/in one minute/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps a caption draft when a pending search returns the open photo", async () => {
+    const photo = { id: "1", filename: "sunset.jpg" };
+    let finish!: () => void;
+    const pending = new Promise((resolve) => {
+      finish = () => resolve({ data: [{ ...photo, score: 0.8 }] });
+    });
+    mockPost
+      .mockResolvedValueOnce({ data: [photo] })
+      .mockReturnValueOnce(pending);
+    render(<Search />);
+    await userEvent.type(screen.getByRole("textbox"), "sunset{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    await userEvent.click(screen.getByAltText(photo.filename));
+    await userEvent.click(screen.getByTitle("Edit caption"));
+    await userEvent.type(screen.getAllByRole("textbox")[1], "Draft");
+
+    finish();
+    await screen.findAllByTitle("Match strength");
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+  });
+
+  it("shows errors after a pending search replaces an open photo", async () => {
+    let finish!: () => void;
+    const pending = new Promise((resolve) => {
+      finish = () => resolve({ data: [] });
+    });
+    mockPost
+      .mockResolvedValueOnce({ data: [{ id: "1", filename: "old.jpg" }] })
+      .mockReturnValueOnce(pending)
+      .mockRejectedValueOnce({ response: { status: 429 } });
+    render(<Search />);
+    await userEvent.type(screen.getByRole("textbox"), "sunset{Enter}");
+    const photo = await screen.findByAltText("old.jpg");
+    const search = screen.getByRole("button", { name: "Search" });
+    await userEvent.click(search);
+    await userEvent.click(photo);
+    expect(screen.getAllByAltText("old.jpg")).toHaveLength(2);
+    finish();
+    await screen.findByText(/no results/i);
+    await userEvent.click(search);
+    expect(await screen.findByText(/in one minute/i)).toBeInTheDocument();
+  });
+
+  it("explains when to retry a throttled search", async () => {
+    mockPost.mockRejectedValueOnce({ response: { status: 429 } });
+    render(<Search />);
+    await userEvent.type(screen.getByRole("textbox"), "sunset{Enter}");
+    expect(await screen.findByText(/in one minute/i)).toBeInTheDocument();
+  });
 });

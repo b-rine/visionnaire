@@ -1,5 +1,6 @@
 import axios from "axios";
 import { useEffect, useState } from "react";
+import { apiErrorMessage } from "../photoApi";
 
 interface PhotoLightboxProps {
   id: string;
@@ -8,6 +9,7 @@ interface PhotoLightboxProps {
   score?: number;
   pendingDelete: boolean;
   deleting: boolean;
+  deleteError?: string | null;
   readOnly?: boolean;
   onDelete: () => void;
   onClose: () => void;
@@ -21,6 +23,7 @@ export default function PhotoLightbox({
   score,
   pendingDelete,
   deleting,
+  deleteError,
   readOnly = false,
   onDelete,
   onClose,
@@ -55,8 +58,8 @@ export default function PhotoLightbox({
       );
       onCaptionUpdated?.(data.caption);
       setEditing(false);
-    } catch {
-      setSaveError("Failed to save caption.");
+    } catch (error) {
+      setSaveError(apiErrorMessage(error, "Failed to save caption."));
     } finally {
       setSaving(false);
     }
@@ -90,6 +93,7 @@ export default function PhotoLightbox({
             {deleting ? "..." : pendingDelete ? "Confirm?" : "Del"}
           </button>
         )}
+        {deleteError && <p role="alert">{deleteError}</p>}
         {editing ? (
           <div className="caption-edit">
             <textarea

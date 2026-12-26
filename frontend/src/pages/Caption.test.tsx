@@ -110,4 +110,22 @@ describe("Caption page", () => {
       );
     });
   });
+
+  it("explains the lockout after repeated API key failures", async () => {
+    mockPost.mockRejectedValueOnce({
+      response: {
+        status: 429,
+        data: { detail: "Too many failed API key attempts" },
+      },
+    });
+    render(<Caption />);
+    await userEvent.upload(
+      screen.getByLabelText(/drag & drop an image/i),
+      new File(["img"], "dog.jpg", { type: "image/jpeg" }),
+    );
+
+    expect(
+      await screen.findByText(/failed API key attempts.*wait one minute/i),
+    ).toBeInTheDocument();
+  });
 });

@@ -2,6 +2,7 @@ import axios from "axios";
 import { useState } from "react";
 import PhotoLightbox from "../components/PhotoLightbox";
 import { isReadOnlyDeployment } from "../deployment";
+import { apiErrorMessage, deletePhoto } from "../photoApi";
 
 interface SearchResult {
   id: string;
@@ -33,9 +34,11 @@ export default function Search() {
         query,
         mode,
       });
+      setFailedIds(new Set());
+      setExpandedId((prev) => (data.some((r) => r.id === prev) ? prev : null));
       setResults(data);
-    } catch {
-      setError("Search failed.");
+    } catch (error) {
+      setError(apiErrorMessage(error, "Search failed."));
     } finally {
       setSearching(false);
     }
@@ -51,13 +54,14 @@ export default function Search() {
       return;
     }
     setPendingDelete(null);
+    setError(null);
     setDeletingId(id);
     try {
-      await axios.delete(`/api/photos/${id}`);
+      await deletePhoto(id);
       setResults((prev) => prev.filter((r) => r.id !== id));
       setExpandedId((prev) => (prev === id ? null : prev));
-    } catch {
-      setError("Delete failed.");
+    } catch (error) {
+      setError(apiErrorMessage(error, "Delete failed."));
     } finally {
       setDeletingId(null);
     }
@@ -107,37 +111,46 @@ export default function Search() {
 
         {results.length > 0 && (
           <div className="photo-grid">
-            {results
-              .filter((r) => !failedIds.has(r.id))
-              .map((r) => (
-                <div key={r.id} className="photo-tile">
+            {results.map((r) => (
+              <div key={r.id} className="photo-tile">
+                {failedIds.has(r.id) ? (
+                  <div className="missing-photo">
+                    Image unavailable ({r.filename})
+                  </div>
+                ) : (
                   <img
                     src={`/api/photos/${r.id}`}
                     alt={r.filename}
                     onError={() => handleImageError(r.id)}
                     onClick={() => setExpandedId(r.id)}
                   />
-                  {r.score !== undefined && (
-                    <span className="score-badge" title="Match strength">
-                      {(r.score * 100).toFixed(0)}%
-                    </span>
-                  )}
-                  {!readOnly && (
-                    <button
-                      className="delete-btn"
-                      onClick={() => handleDelete(r.id)}
-                      disabled={deletingId === r.id}
-                      title="Delete photo"
-                    >
-                      {deletingId === r.id
-                        ? "..."
-                        : pendingDelete === r.id
-                          ? "Confirm?"
-                          : "Del"}
-                    </button>
-                  )}
-                </div>
-              ))}
+                )}
+                {r.score !== undefined && (
+                  <span className="score-badge" title="Match strength">
+                    {(r.score * 100).toFixed(0)}%
+                  </span>
+                )}
+                {!readOnly && (
+                  <button
+                    className="delete-btn"
+                    onClick={() => handleDelete(r.id)}
+                    disabled={deletingId === r.id}
+                    title="Delete photo"
+                    aria-label={
+                      pendingDelete === r.id
+                        ? `Confirm deletion of ${r.filename}`
+                        : `Delete ${r.filename}`
+                    }
+                  >
+                    {deletingId === r.id
+                      ? "..."
+                      : pendingDelete === r.id
+                        ? "Confirm?"
+                        : "Del"}
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         )}
 
@@ -146,7 +159,7 @@ export default function Search() {
         )}
       </section>
 
-      {error && <p style={{ color: "red" }}>{error}</p>}
+      {error && !expandedId && <p style={{ color: "red" }}>{error}</p>}
 
       {expandedId && results.some((r) => r.id === expandedId) && (
         <PhotoLightbox
@@ -157,6 +170,7 @@ export default function Search() {
           pendingDelete={pendingDelete === expandedId}
           deleting={deletingId === expandedId}
           readOnly={readOnly}
+          deleteError={error}
           onDelete={() => handleDelete(expandedId)}
           onClose={() => setExpandedId(null)}
           onCaptionUpdated={(caption) =>
