@@ -1,9 +1,10 @@
 # Major updates stay manual. Merges by GITHUB_TOKEN do not trigger push workflows,
 # so build-push/deploy waits for the next human push to main.
+# GitHub blocks pull_request_target in public repos, so this uses pull_request.
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
